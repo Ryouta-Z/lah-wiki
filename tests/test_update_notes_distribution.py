@@ -21,7 +21,7 @@ class UpdateNotesDistributionTest(unittest.TestCase):
 
     def test_historical_note_images_are_retained_without_current_catalog_cards(self):
         notes_dir = self.package / "更新笔记"
-        self.assertEqual({p.name for p in notes_dir.iterdir()}, {"20261008-heroes-blues.html", "style.css", "update-meta.json"})
+        self.assertEqual({p.name for p in notes_dir.iterdir()}, {*(p.name for p in Path("quickref/更新笔记").glob("20*.html")), "style.css", "update-meta.json"})
         notes = (notes_dir / "20261008-heroes-blues.html").read_text(encoding="utf-8")
         self.assertLess(notes.index('id="update-4bdfb98"'), notes.index('id="update-6e9febd"'))
         self.assertIn('../index.html?reminder=show', notes)
@@ -36,8 +36,10 @@ class UpdateNotesDistributionTest(unittest.TestCase):
             validate_deployment_package(self.package, self.catalog)
 
     def test_missing_latest_anchor_fails_package_validation(self):
-        note = self.package / "更新笔记/20261008-heroes-blues.html"
-        note.write_text(note.read_text(encoding="utf-8").replace('id="update-4bdfb98"', 'id="wrong-anchor"'), encoding="utf-8")
+        directory = self.package / "更新笔记"
+        latest = json.loads((directory / "update-meta.json").read_text(encoding="utf-8"))["latest"]
+        note = directory / latest["notesPath"]
+        note.write_text(note.read_text(encoding="utf-8").replace(f'id="{latest["notesAnchor"]}"', 'id="wrong-anchor"'), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "定位入口缺失"):
             validate_deployment_package(self.package, self.catalog)
 

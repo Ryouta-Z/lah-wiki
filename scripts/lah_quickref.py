@@ -171,7 +171,22 @@ SPECIAL_STATUS_TERMS_BY_SKILL["1112207"] = [dict(term) for term in SPECIAL_STATU
 # effect.  Retaining both makes the highest rank read as two simultaneous rules.
 SUBSUMED_HIGHEST_EFFECT_IDS = {209: {594}}
 UPGRADE_CONDITION_TEXT_OVERRIDES = {
-    ("1030107", 12): "发动前，解除自身2个减益效果。",
+    ("1030107", 12): "先解除自身2个减益效果，再",
+}
+# Verified equivalent wording whose conditions and targets are unchanged.
+SIDEKICK_EQUIVALENT_APPEND_SENTENCES = {
+    ("3100106", "8100101"): (
+        "自身以我方为目标的技能将以HP最低的我方为目标。",
+        "自动行动时，以我方为目标的技能将以我方中HP最低的角色为目标。",
+    ),
+    ("3192106", "8192102"): (
+        "自动行动时，敌方数量如果为2只以下，则优先使用第2技能，如果为3只以上则优先使用第3技能。",
+        "自动行动时，敌方为2只以下时优先使用第2技能，3只以上时优先使用第3技能。",
+    ),
+    ("3249106", "8249112"): (
+        "ViewPower在5000以上时，自身的弱化抗性+30。",
+        "ViewPower为5000以上时，弱化抗性+30。",
+    ),
 }
 
 
@@ -321,15 +336,33 @@ def _apply_reviewed_translations(
         for row in rows:
             skill_id = row["skillId"]
             name = approved(f"SKILL_NAME_{skill_id}")
-            description = approved(f"SKILL_DESCRIPTION_{skill_id}")
+            description_key = f"SKILL_DESCRIPTION_{skill_id}"
+            description_entry = translations.get(description_key, {})
+            displayed = description_entry.get("scope") == "displayed"
+            if displayed:
+                description = (
+                    description_entry.get("value")
+                    if description_entry.get("reviewStatus") == "approved"
+                    and "日文" in row["descriptionSource"] else None
+                )
+            else:
+                description = approved(description_key)
             if name:
                 row.update(name=name, nameSource="审核暂译")
             if description:
+                partial_official = row["officialChineseAvailability"] == "部分官方简中"
+                original_description = (
+                    description_entry.get("originalJapanese") or row["description"]
+                    if displayed else skills[skill_id].get("description", "")
+                )
                 row.update(
                     description=_clean_text(description),
                     descriptionSource="审核暂译",
-                    originalDescription=_clean_text(skills[skill_id].get("description", "")),
-                    officialChineseAvailability="无官方简中（已审核暂译）",
+                    originalDescription=_clean_text(original_description),
+                    officialChineseAvailability=(
+                        "部分官方简中（缺失部分已审核暂译）"
+                        if partial_official else "无官方简中（已审核暂译）"
+                    ),
                 )
             if description:
                 terms = [
@@ -416,6 +449,18 @@ def _include_update_notes(html: str, update_notes_base: str) -> str:
     markup = markup.replace("__WIKI_UPDATE_META_JSON__", embedded_meta).replace(
         "__UPDATE_NOTES_BASE__", escape_html(update_notes_base.rstrip("/"), quote=True)
     )
+    latest = meta["latest"]
+    timestamp = latest.get("updatedAtBeijing") or latest["pushedAtBeijing"]
+    fields = {
+        "NOTES_PAGE": latest["notesPath"],
+        "NOTES_TARGET": latest["notesPath"] + "#" + latest["notesAnchor"],
+        "TITLE": meta["activityName"],
+        "TIME": "当前更新：" + timestamp[:19].replace("T", " ").replace("-", ".") + "（北京时间）",
+        "TOPIC": latest["title"],
+        "SUMMARY": latest["summary"],
+    }
+    for key, value in fields.items():
+        markup = markup.replace(f"__{key}__", escape_html(value, quote=True))
     access, separator, dialog = markup.partition("<!-- UPDATE_NOTES_DIALOG -->")
     if not separator:
         raise ValueError("更新提醒模板缺少入口与弹窗分隔标记")
@@ -642,6 +687,7 @@ def render_static_html(
       return termMarkup(skill.description, skill.statusTerms || []);
     }}
     function sourceMarkup(skill) {{
+      if (skill.descriptionSource === '审核暂译' && skill.officialChineseAvailability.startsWith('部分官方简中')) return '<div class="source">中文暂译（缺失部分已审核；保留已有官方简中）</div>';
       if (skill.nameSource === '审核暂译' || skill.descriptionSource === '审核暂译') return '<div class="source">中文暂译（已审核；游戏尚无官方简中）</div>';
       if (skill.descriptionSource === '部分日文回退') return '<div class="source">部分日文原文（官方简中未完整覆盖）</div>';
       if (skill.nameSource === '日文原文' || skill.descriptionSource === '日文原文') return '<div class="source">日文原文（官方简中未覆盖）</div>';
@@ -987,8 +1033,43 @@ def _sidekick_equipment_skill_rows(
             )
         ]
 
+    equipment_description = equipment["description"]
+    original_auto_parts = re.split(
+        r'<style="オート行動">', skills[str(equipment_id)].get("description", ""), maxsplit=1
+    )
+    original_auto = _clean_text(original_auto_parts[1]).rstrip("。") if len(original_auto_parts) == 2 else ""
+    original_append = re.sub(
+        r"^オート行動時、", "", _clean_text(skills[str(append_id)].get("description", ""))
+    ).rstrip("。")
+    if original_auto and original_append and original_auto == original_append:
+        # The Japanese source proves equivalence even when localization differs.
+        displayed_auto_parts = re.split(
+            r'<style="オート行動(?:_cn)?">',
+            localized.get(f"SKILL_DESCRIPTION_{equipment_id}")
+            or skills[str(equipment_id)].get("description", ""),
+            maxsplit=1,
+        )
+        if len(displayed_auto_parts) == 2:
+            equipment_description = _clean_text(displayed_auto_parts[0])
+
+    append_sentences = {
+        sentence.strip() for sentence in re.split(r"(?<=。)", append["description"])
+        if sentence.strip()
+    }
+    # Some equipment descriptions repeat the auto-action rule without its prefix.
+    append_sentences.update(
+        re.sub(r"^(?:自动行动时，|オート行動時、)", "", sentence)
+        for sentence in list(append_sentences)
+    )
+    equivalent = SIDEKICK_EQUIVALENT_APPEND_SENTENCES.get((str(equipment_id), str(append_id)))
+    if equivalent and append["description"] == equivalent[1]:
+        append_sentences.add(equivalent[0])
+    equipment_description = "".join(
+        sentence for sentence in re.split(r"(?<=。)", equipment_description)
+        if sentence.strip() not in append_sentences
+    ).strip()
     sections = [
-        ("装备效果", equipment["description"]),
+        ("装备效果", equipment_description),
         ("追加效果", append["description"]),
     ]
     description = "\n\n".join(f"【{label}】\n{text}" for label, text in sections if text)
@@ -1268,7 +1349,7 @@ def _highest_upgrade_skill_row(
         ]
         if part
     )
-    all_official = bool(localized_base_description) and all(part[1] for part in condition_parts)
+    all_official = (not base_description or bool(localized_base_description)) and all(part[1] for part in condition_parts)
     any_official = bool(localized_base_description) or any(part[1] for part in condition_parts)
     description_source = "官方简中" if all_official else "部分日文回退" if any_official else "日文原文"
     return _skill_row(

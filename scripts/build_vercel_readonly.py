@@ -74,7 +74,10 @@ def _update_note_files() -> dict[str, bytes]:
         if path.suffix == ".html":
             content = content.decode("utf-8").replace(
                 "../../data/images/icon/", "../assets/images/icon/"
-            ).encode("utf-8")
+            )
+            # Keep official references readable offline without external navigation.
+            content = re.sub(r'<a href="(https://live-a-hero\.jp/tw/info/\d+)">官方活动公告 ↗</a>',
+                             r'官方活动公告（\1）', content).encode("utf-8")
         files[f"更新笔记/{path.name}"] = content
     return files
 

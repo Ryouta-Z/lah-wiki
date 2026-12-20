@@ -20,6 +20,14 @@ class QuickrefMasterUpdatesTest(unittest.TestCase):
         )
         before = {card["key"]: card for card in baseline["cards"]}
         after = {card["key"]: card for card in updated["cards"]}
+        translated_cards = {
+            "hero:124116", "hero:103413", "hero:103322", "hero:118922", "hero:111222",
+            "hero:124216", "hero:103222", "hero:124016", "hero:123916", "hero:100722",
+            "hero:101022", "hero:123816", "hero:103012", "hero:102622", "hero:100413",
+            "sidekick:124116", "sidekick:126616", "sidekick:124216", "sidekick:130116",
+            "sidekick:130216", "sidekick:124016", "sidekick:130316", "sidekick:123916",
+            "sidekick:123816", "sidekick:120716", "sidekick:131616",
+        }
         self.assertEqual(updated["metadata"]["heroCardCount"], 211)
         self.assertEqual(updated["metadata"]["sidekickCardCount"], 158)
         self.assertEqual(updated["metadata"]["skillUpgradeCount"], 66)
@@ -31,7 +39,7 @@ class QuickrefMasterUpdatesTest(unittest.TestCase):
             "sidekick:130416", "sidekick:133516",
         })
         for key, card in before.items():
-            if key not in {"hero:103322", "hero:103222"}:
+            if key not in translated_cards | {"hero:130513", "sidekick:130516"}:
                 self.assertEqual({field: value for field, value in after[key].items() if field != "history"},
                                  {field: value for field, value in card.items() if field != "history"}, key)
                 self.assertEqual({field: value for field, value in after[key]["history"].items() if field != "familyCardKeys"},
@@ -86,7 +94,9 @@ class QuickrefMasterUpdatesTest(unittest.TestCase):
             self.assertIn("1033207", html)
             self.assertIn("宁静之舞（暂译；バイレクェ・トラエカルマ）", html)
             skill = next(row["after"] for row in catalog["skillUpgrades"] if row["after"]["skillId"] == "1033207")
-            self.assertIn("含暂译名", skill["descriptionSource"])
+            self.assertEqual(skill["descriptionSource"], "审核暂译")
+            self.assertIn("宁静之舞", skill["description"])
+            self.assertIn("バイレクェ・トラエカルマ", skill["originalDescription"])
             self.assertNotEqual(skill["officialChineseAvailability"], "完整官方简中")
 
     def test_refresh_keeps_the_existing_custom_query_interface(self):

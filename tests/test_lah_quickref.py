@@ -420,6 +420,89 @@ class LahQuickrefTest(unittest.TestCase):
         self.assertEqual(sidekick_skill["nameSource"], "日文原文")
         self.assertEqual(sidekick_skill["descriptionSource"], "日文原文")
 
+    def test_yohack_equipment_shows_auto_action_preference_once(self):
+        catalog = build_catalog(DEFAULT_SNAPSHOT_DIR)
+        yohack = next(card for card in catalog["cards"] if card["key"] == "sidekick:119016")
+        equipment = next(skill for skill in yohack["skills"] if skill["skillId"] == "3190106")
+
+        self.assertEqual(
+            equipment["description"],
+            "【装备效果】\n行动结束时，获得自身的View的30%。\n\n"
+            "【追加效果】\n自动行动时，非绝境状态时优先使用第2技能，绝境状态时优先使用第3技能。",
+        )
+
+    def test_sidekick_equipment_removes_only_repeated_append_sentences(self):
+        cases = [
+            ("ATK+5%。自动行动时，优先使用第2技能。", "自动行动时，优先使用第2技能。", "ATK+5%。"),
+            ("ATK+5%。受到伤害时，附加注目。", "ATK+5%。", "受到伤害时，附加注目。"),
+            ("ATK+5%。奇数ターンに第2スキルを優先して使用する。", "オート行動時、奇数ターンに第2スキルを優先して使用する。", "ATK+5%。"),
+            ("ATK+5%。回合开始时，优先使用第2技能。", "自动行动时，优先使用第2技能。", "ATK+5%。回合开始时，优先使用第2技能。"),
+            ("ATK+5%。所受伤害+10%。", "所受伤害+5%。", "ATK+5%。所受伤害+10%。"),
+            ("ATK+5%。\n优先使用第2技能。\n所受伤害+5%。", "自动行动时，优先使用第2技能。\n所受伤害+5%。", "ATK+5%。"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            self._write_snapshot(source)
+            localized_path = source / "ChineseSimplified-20260815.json"
+            localized = _read_json(localized_path)
+            for equipment_text, append_text, expected_equipment in cases:
+                with self.subTest(equipment=equipment_text, append=append_text):
+                    localized["SKILL_DESCRIPTION_3001102"] = equipment_text
+                    localized["SKILL_DESCRIPTION_8001102"] = append_text
+                    localized_path.write_text(json.dumps(localized, ensure_ascii=False), encoding="utf-8")
+                    catalog = self._catalog(source)
+                    sidekick = next(card for card in catalog["cards"] if card["key"] == "sidekick:100111")
+                    self.assertEqual(
+                        sidekick["skills"][1]["description"],
+                        f"【装备效果】\n{expected_equipment}\n\n【追加效果】\n{append_text}",
+                    )
+
+    def test_sidekick_equivalent_append_wording_keeps_only_main_equipment_effect(self):
+        catalog = build_catalog(DEFAULT_SNAPSHOT_DIR)
+        expected_main = {
+            "3100106": "攻击以外的技能发动后，获得自身的View的40%。",
+            "3153106": "使用无法造成伤害的技能后，以50%的概率解除随机的我方1个减益效果。",
+            "3192106": "以自身的攻击使敌方受到伤害时，以15%的概率附加1次的DEF下降。",
+            "3200106": "ATK+10%。进而ATK增加当前连击数×2%。（连击数为10时达到最大伤害）",
+            "3217106": "使用技能2后，对自身附加2回合期间的我方全体ATK+10%。同种效果重复的情况下，仅适用最高的效果。",
+            "3237106": "ATK+5%。敌方全体每被附加1个减益效果，额外ATK+5%（最多到4个减益效果）",
+            "3249106": "以我方为目标的技能，优先选择被附加减益效果最多的角色。",
+            "3316106": "ATK+10%。我方使用主动技能附加SPD下降或超SPD下降时，对自身附加1次行动期间ATK+15%。（此效果不会重复）",
+        }
+        equipment_by_id = {
+            skill["skillId"]: skill
+            for card in catalog["cards"] if card["kind"] == "sidekick"
+            for skill in card["skills"]
+        }
+        for skill_id, main in expected_main.items():
+            with self.subTest(skill_id=skill_id):
+                description = equipment_by_id[skill_id]["description"]
+                self.assertEqual(description.split("\n\n【追加效果】\n")[0], f"【装备效果】\n{main}")
+
+    def test_empty_japanese_auto_text_is_not_evidence_of_equivalent_localization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory)
+            self._write_snapshot(source)
+            skills_path = source / "SkillMaster-20260815"
+            skills = _read_json(skills_path)
+            skills["3001102"]["description"] = 'ATK+5%。<style="オート行動"></style>'
+            skills["8001102"]["description"] = ""
+            skills_path.write_text(json.dumps(skills, ensure_ascii=False), encoding="utf-8")
+            localized_path = source / "ChineseSimplified-20260815.json"
+            localized = _read_json(localized_path)
+            localized["SKILL_DESCRIPTION_3001102"] = (
+                'ATK+5%。<style="オート行動_cn"></style>'
+                "非绝境状态时优先使用第2技能，绝境状态时优先使用第3技能。"
+            )
+            localized["SKILL_DESCRIPTION_8001102"] = "自动行动时，优先使用第2技能。"
+            localized_path.write_text(json.dumps(localized, ensure_ascii=False), encoding="utf-8")
+            catalog = self._catalog(source)
+        sidekick = next(card for card in catalog["cards"] if card["key"] == "sidekick:100111")
+        self.assertIn(
+            "ATK+5%。非绝境状态时优先使用第2技能，绝境状态时优先使用第3技能。",
+            sidekick["skills"][1]["description"],
+        )
+
     def test_catalog_embeds_public_assistant_tags_without_tagging_heroes(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
@@ -555,8 +638,8 @@ class LahQuickrefTest(unittest.TestCase):
 
         suhail = next(card for card in catalog["cards"] if card["cardId"] == "103012")
         suhail_after = next(upgrade["after"] for upgrade in suhail["skillUpgrades"] if upgrade["after"]["skillId"] == "1030107")
-        self.assertEqual(suhail_after["descriptionSource"], "部分日文回退")
-        self.assertTrue(suhail_after["description"].startswith("发动前，解除自身2个减益效果。"))
+        self.assertEqual(suhail_after["descriptionSource"], "官方简中")
+        self.assertTrue(suhail_after["description"].startswith("先解除自身2个减益效果，再"))
         self.assertIn("对敌方全体造成100%伤害", suhail_after["description"])
 
     def test_borealis_upgrades_and_special_terms_have_auditable_sources(self):
@@ -634,6 +717,20 @@ class LahQuickrefTest(unittest.TestCase):
         self.assertIn("hero-frame-${frame}.png", html)
         self.assertIn("role-${role}-wordmark.png", html)
         self.assertIn("body.official-card-layout .results { grid-template-columns: repeat(4, minmax(0, 1fr));", html)
+        self.assertIn("body.official-card-layout .card-avatar { position: absolute;", html)
+        self.assertIn("transition: transform 300ms cubic-bezier(0.23, 1, 0.32, 1);", html)
+        self.assertIn("body.official-card-layout button.card:is(:hover, :focus-visible) .card-avatar { transform: scale(1.10);", html)
+        self.assertIn("@media (prefers-reduced-motion: reduce) { body.official-card-layout .card-avatar { transition: none; }", html)
+        self.assertIn("body.official-card-layout button.card:is(:hover, :focus-visible) .card-avatar { transform: none; }", html)
+        self.assertIn("body.official-card-layout .hero-metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr);", html)
+        self.assertIn("body.official-card-layout .hero-metadata .attribute-stack { height: 82px; justify-content: space-between; margin: 0;", html)
+        self.assertIn("body.official-card-layout .hero-tag-reserve { display: grid; grid-template-columns: minmax(0, 1fr) 28px; grid-template-rows: repeat(3, 24px);", html)
+        self.assertIn('const tagReserve = `<div class="hero-tag-reserve">', html)
+        self.assertIn("const pinnedTags = (card.tags || []).filter(tag => tag.pinned);", html)
+        self.assertIn('class="tag hero-tag-slot"', html)
+        self.assertIn('class="tag hero-tag-overflow"', html)
+        self.assertIn("const officialCardIdentity = card.kind === 'hero'", html)
+        self.assertIn("? card.originalName\n            : `${card.originalName} · #${card.cardId}`;", html)
         self.assertIn("body.official-card-layout .card-layout { grid-template-columns: 116px minmax(0, 1fr);", html)
         self.assertIn("grid-template-columns: repeat(auto-fill, minmax(230px, 1fr))", public_html)
         self.assertIn("const stats = card.kind === 'hero'\n        ?", html)

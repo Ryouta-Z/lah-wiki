@@ -14,7 +14,7 @@
   try { metadata = JSON.parse(elements['wiki-update-meta'].textContent); }
   catch { return; }
   const latest = metadata.latest;
-  if (!latest || !/^[a-f0-9]{40}$/.test(latest.pushSha)) return;
+  if (!latest || (!latest.updatedAtBeijing && !/^[a-f0-9]{40}$/.test(latest.pushSha))) return;
 
   const dialog = elements['wiki-update-dialog'];
   if (typeof dialog.showModal !== 'function') return;
@@ -22,7 +22,7 @@
   const state = elements['wiki-update-state'];
   const entry = elements['wiki-update-entry'];
   const reminderVersion = typeof metadata.releaseVersion === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(metadata.releaseVersion)
-    ? metadata.releaseVersion : latest.pushSha;
+    ? metadata.releaseVersion : latest.updatedAtBeijing || latest.pushSha;
   const preferenceKey = 'lah-wiki-update:suppressed:' + reminderVersion;
   let suppressed = false;
   let storageAvailable = true;
@@ -30,7 +30,7 @@
   catch { storageAvailable = false; }
 
   elements['wiki-update-title'].textContent = metadata.activityName;
-  elements['wiki-update-time'].textContent = '当前更新：' + latest.pushedAtBeijing.slice(0, 19).replace('T', ' ').replaceAll('-', '.') + '（北京时间）';
+  elements['wiki-update-time'].textContent = '当前更新：' + (latest.updatedAtBeijing || latest.pushedAtBeijing).slice(0, 19).replace('T', ' ').replaceAll('-', '.') + '（北京时间）';
   elements['wiki-update-topic'].textContent = latest.title;
   elements['wiki-update-summary'].textContent = latest.summary;
   const notesHref = entry.dataset.wikiUpdateBase + '/' + latest.notesPath + '#' + latest.notesAnchor;

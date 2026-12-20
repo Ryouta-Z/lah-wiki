@@ -18,6 +18,20 @@ def empty_catalog():
 
 
 class WikiUpdateNotesRenderTest(unittest.TestCase):
+    def test_local_reminder_matches_current_snapshot_and_notes(self):
+        wiki = ROOT / "quickref"
+        page = (wiki / "index.html").read_text(encoding="utf-8")
+        meta = json.loads((wiki / "更新笔记/update-meta.json").read_text(encoding="utf-8"))
+        embedded = re.search(r'id="wiki-update-meta">(.*?)</script>', page, re.S)[1]
+        self.assertEqual(json.loads(embedded), meta)
+        latest = meta["latest"]
+        snapshot = re.search(r'const catalog = .*?"snapshotId": "(\d{8})"', page)[1]
+        timestamp = latest.get("updatedAtBeijing") or latest["pushedAtBeijing"]
+        self.assertGreaterEqual(timestamp[:10].replace("-", ""), snapshot)
+        notes = (wiki / "更新笔记" / latest["notesPath"]).read_text(encoding="utf-8")
+        self.assertIn(f'id="{latest["notesAnchor"]}"', notes)
+        self.assertIn(meta["activityName"], notes)
+
     def test_reminder_keeps_catalog_and_existing_query_layout(self):
         catalog = empty_catalog()
         page = render_static_html(catalog, include_tag_settings=False)
@@ -38,7 +52,8 @@ class WikiUpdateNotesRenderTest(unittest.TestCase):
 
     def test_notes_base_is_relative_and_attribute_escaped(self):
         page = render_static_html(empty_catalog(), update_notes_base='../notes & "history"/')
-        self.assertIn('../notes &amp; &quot;history&quot;/20261008-heroes-blues.html', page)
+        latest = json.loads((ROOT / "quickref/更新笔记/update-meta.json").read_text(encoding="utf-8"))["latest"]
+        self.assertIn('../notes &amp; &quot;history&quot;/' + latest["notesPath"] + "#" + latest["notesAnchor"], page)
         self.assertNotIn('__UPDATE_NOTES_BASE__', page)
 
     def test_existing_custom_interface_is_preserved_without_duplicate_reminders(self):
@@ -76,7 +91,9 @@ class WikiUpdateNotesRenderTest(unittest.TestCase):
             root = Path(directory)
             notes = root / "quickref" / "更新笔记"
             notes.mkdir(parents=True)
-            meta = {"activityName": "测试</script><script>坏内容\u2028\u2029"}
+            meta = {"latest": {"notesPath": "notes.html", "notesAnchor": "event", "title": "测试",
+                               "summary": "", "updatedAtBeijing": "2026-12-17T20:38:32+08:00"},
+                    "activityName": "测试</script><script>坏内容\u2028\u2029"}
             (notes / "update-meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
             (notes / "reminder.html").write_text(
                 '<a href="__UPDATE_NOTES_BASE__/notes.html">更新笔记</a>'
@@ -231,20 +248,20 @@ process.stdout.write(JSON.stringify({initial, storage, mutations, focused,
 
     def test_suppression_applies_to_current_release_only(self):
         first, meta = self.run_reminder(actions=[{"type": "check", "checked": True}, {"type": "click", "id": "wiki-update-read"}])
-        key = "lah-wiki-update:suppressed:" + meta["latest"]["pushSha"]
+        key = "lah-wiki-update:suppressed:" + meta["latest"]["updatedAtBeijing"]
         self.assertTrue(first["initial"]["open"])
         self.assertEqual(first["storage"][key], "1")
         self.assertFalse(first["open"])
         self.assertEqual(first["focused"], "wiki-update-entry")
         again, _ = self.run_reminder(storage=first["storage"])
         self.assertFalse(again["open"])
-        meta["latest"]["pushSha"] = "a" * 40
+        meta["latest"]["updatedAtBeijing"] = "2026-12-18T12:00:00+08:00"
         later, _ = self.run_reminder(storage=first["storage"], metadata=meta)
         self.assertTrue(later["open"])
 
     def test_force_show_preserves_suppression_and_checkbox(self):
         _, meta = self.run_reminder()
-        key = "lah-wiki-update:suppressed:" + meta["latest"]["pushSha"]
+        key = "lah-wiki-update:suppressed:" + meta["latest"]["updatedAtBeijing"]
         forced, _ = self.run_reminder(storage={key: "1"}, query="?reminder=show", actions=[{"type": "close"}])
         self.assertTrue(forced["initial"]["open"])
         self.assertTrue(forced["initial"]["checked"])
@@ -261,15 +278,17 @@ process.stdout.write(JSON.stringify({initial, storage, mutations, focused,
         self.assertEqual(first["storage"], {"lah-wiki-update:suppressed:wiki-test-1": "1"})
         again, _ = self.run_reminder(metadata=meta, storage=first["storage"])
         self.assertFalse(again["open"])
-        latest_push = meta["latest"]["pushSha"]
+        latest_push = meta["latest"]["updatedAtBeijing"]
         meta["releaseVersion"] = "wiki-test-2"
         next_release, returned_meta = self.run_reminder(metadata=meta, storage=first["storage"])
-        self.assertEqual(returned_meta["latest"]["pushSha"], latest_push)
+        self.assertEqual(returned_meta["latest"]["updatedAtBeijing"], latest_push)
         self.assertTrue(next_release["open"])
         self.assertFalse(next_release["checked"])
 
     def test_invalid_release_identity_falls_back_to_recorded_push(self):
         _, meta = self.run_reminder()
+        meta["latest"]["pushedAtBeijing"] = meta["latest"].pop("updatedAtBeijing")
+        meta["latest"]["pushSha"] = "a" * 40
         key = "lah-wiki-update:suppressed:" + meta["latest"]["pushSha"]
         for value in ("", " ", "../invalid", 42):
             with self.subTest(releaseVersion=value):
@@ -279,7 +298,7 @@ process.stdout.write(JSON.stringify({initial, storage, mutations, focused,
 
     def test_manual_entry_can_explicitly_restore_reminders(self):
         _, meta = self.run_reminder()
-        key = "lah-wiki-update:suppressed:" + meta["latest"]["pushSha"]
+        key = "lah-wiki-update:suppressed:" + meta["latest"]["updatedAtBeijing"]
         result, _ = self.run_reminder(storage={key: "1"}, actions=[
             {"type": "click", "id": "wiki-update-show"},
             {"type": "check", "checked": False}, {"type": "close"},
